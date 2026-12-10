@@ -206,17 +206,31 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
 
             subset_triangles = triangles_list[subset_triangle_indices]
 
-            # TODO: Remove unused vertices
+            subset_vertices, subset_normals, subset_texcoords = (
+                vertices,
+                normals,
+                texcoords,
+            )
+            if all(
+                values is None or len(values) == len(vertices)
+                for values in (normals, texcoords)
+            ):
+                # Keep each subset's payload and bounds limited to its referenced vertices.
+                used, remapped = np.unique(subset_triangles, return_inverse=True)
+                subset_triangles = remapped.reshape(-1, 3).astype(np.uint32)
+                subset_vertices = vertices[used]
+                subset_normals = normals[used] if normals is not None else None
+                subset_texcoords = texcoords[used] if texcoords is not None else None
 
             texture_buffer, color = extract_color_map(subset.GetPrim())
 
             recording_stream.log(
                 str(subset.GetPath()),
                 rr.Mesh3D(
-                    vertex_positions=vertices,
+                    vertex_positions=subset_vertices,
                     triangle_indices=subset_triangles,
-                    vertex_normals=normals,
-                    vertex_texcoords=texcoords,
+                    vertex_normals=subset_normals,
+                    vertex_texcoords=subset_texcoords,
                     albedo_texture=texture_buffer,
                     albedo_factor=color,
                 ),
