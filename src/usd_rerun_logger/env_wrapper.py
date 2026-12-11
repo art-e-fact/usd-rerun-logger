@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Generic, SupportsFloat
+from typing import Any, SupportsFloat
 
 import rerun as rr
 
 import gymnasium as gym
-from gymnasium.core import ActType, ObsType, RenderFrame
+from gymnasium.core import ActType, ObsType
 
 from .isaac_lab_logger import IsaacLabRerunLogger
 
@@ -20,7 +20,6 @@ __all__ = [
 
 class LogRerun(
     gym.Wrapper[ObsType, ActType, ObsType, ActType],
-    Generic[ObsType, ActType, RenderFrame],
     gym.utils.RecordConstructorArgs,
 ):
     """Logs Isaac Lab based environment episodes with Rerun.io.
