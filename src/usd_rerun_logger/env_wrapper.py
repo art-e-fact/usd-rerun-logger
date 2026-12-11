@@ -18,6 +18,18 @@ __all__ = [
 ]
 
 
+def _capped_cubic_video_schedule(episode_id: int) -> bool:
+    """Select episodes 0, 1, 8, 27, ..., 729 (the cubes), then every 1000th.
+
+    Same as Gymnasium's ``capped_cubic_video_schedule``, the default trigger of
+    ``RecordVideo``. Copied because its module, ``gymnasium.utils.save_video``,
+    requires moviepy.
+    """
+    if episode_id < 1000:
+        return int(round(episode_id ** (1.0 / 3))) ** 3 == episode_id
+    return episode_id % 1000 == 0
+
+
 class LogRerun(
     gym.Wrapper[ObsType, ActType, ObsType, ActType],
     gym.utils.RecordConstructorArgs,
@@ -52,8 +64,8 @@ class LogRerun(
     episode_trigger:
         Callable ``episode_trigger(episode_id) -> bool`` returning ``True`` iff a recording
         should start on the given episode. If both ``episode_trigger`` and ``step_trigger``
-        are ``None``, defaults to
-        :func:`gymnasium.utils.save_video.capped_cubic_video_schedule`.
+        are ``None``, defaults to Gymnasium's ``capped_cubic_video_schedule``, which
+        selects episodes 0, 1, 8, 27, ..., 729, then every 1000th.
         (Same signature as in :class:`gymnasium.wrappers.RecordVideo`.)
     step_trigger:
         Callable ``step_trigger(step_id) -> bool`` returning ``True`` iff a recording should
@@ -145,9 +157,7 @@ class LogRerun(
         )
 
         if episode_trigger is None and step_trigger is None:
-            from gymnasium.utils.save_video import capped_cubic_video_schedule
-
-            episode_trigger = capped_cubic_video_schedule
+            episode_trigger = _capped_cubic_video_schedule
 
         self.episode_trigger = episode_trigger
         self.step_trigger = step_trigger
