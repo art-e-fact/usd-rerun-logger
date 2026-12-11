@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Fix `import usd_rerun_logger` raising `TypeError` with gymnasium>=1.3.0, where `RenderFrame` is no longer a `TypeVar`
+
+## [0.5.0] - 2026-03-12
+
 ### Added
 - Implement loading textrure maps from URLs: https://github.com/art-e-fact/usd-rerun-logger/pull/19
 

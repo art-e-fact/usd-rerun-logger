@@ -10,6 +10,10 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    env:
+      # Pinned because ruff 0.16 enabled ~350 more rules by default and formats
+      # Markdown code blocks. Bump after fixing what the newer version reports.
+      RUFF_VERSION: "0.15.6"
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -22,7 +26,7 @@ jobs:
           enable-cache: true
 
       - name: Run ruff check
-        run: uvx ruff check .
+        run: uvx ruff@${RUFF_VERSION} check .
 
       - name: Run ruff format check
-        run: uvx ruff format . --check
+        run: uvx ruff@${RUFF_VERSION} format . --check
