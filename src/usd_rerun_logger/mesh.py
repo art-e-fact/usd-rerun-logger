@@ -15,20 +15,15 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
         return
     vertices = np.array(points)
 
-    indices = mesh.GetFaceVertexIndicesAttr().Get()
-    counts = mesh.GetFaceVertexCountsAttr().Get()
-    if indices is None or counts is None:
+    face_vertex_indices = mesh.GetFaceVertexIndicesAttr().Get()
+    face_vertex_counts = mesh.GetFaceVertexCountsAttr().Get()
+
+    if face_vertex_indices is None or face_vertex_counts is None:
         recording_stream.log(entity_path, rr.Points3D(positions=vertices), static=True)
         return
 
-    face_vertex_indices = np.array(indices)
-    face_vertex_counts = np.array(counts)
-    if face_vertex_indices.size and (
-        face_vertex_indices.min() < 0 or face_vertex_indices.max() >= len(vertices)
-    ):
-        raise ValueError(
-            f"{entity_path}: face vertex index outside point range [0, {len(vertices)})"
-        )
+    face_vertex_indices = np.asarray(face_vertex_indices)
+    face_vertex_counts = np.asarray(face_vertex_counts)
 
     # --- Handle UVs ---
     # Use UsdGeom.PrimvarsAPI to handle indexed vs non-indexed primvars correctly
@@ -75,6 +70,13 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
         and len(texcoords) != len(vertices)
     ):
         should_flatten = True
+
+    if face_vertex_indices.size and (
+        face_vertex_indices.min() < 0 or face_vertex_indices.max() >= len(vertices)
+    ):
+        raise ValueError(
+            f"{entity_path}: face vertex index outside point range [0, {len(vertices)})"
+        )
 
     triangles_list = None
 
