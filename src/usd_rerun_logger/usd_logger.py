@@ -12,29 +12,12 @@ from pxr import Gf, Usd, UsdGeom  # noqa: E402
 
 from .transfom import log_usd_transform  # noqa: E402
 from .util import get_recording_stream  # noqa: E402
-from .visual import log_visuals  # noqa: E402
+from ._visual_recorder import VisualRecorder  # noqa: E402
+from .visual import prim_visuals  # noqa: E402
 
 __all__ = [
     "UsdRerunLogger",
 ]
-
-
-class _TemporalVisualStream:
-    """Write geometry at the sample time and track child entities emitted by its prim."""
-
-    def __init__(
-        self, stream: rr.RecordingStream, owner: str, children: dict[str, set[str]]
-    ):
-        self.stream = stream
-        self.owner = owner
-        self.children = children
-
-    def log(
-        self, entity_path: str, entity: rr.AsComponents, /, *, static: bool
-    ) -> None:
-        self.stream.log(entity_path, entity, static=False)
-        if entity_path != self.owner:
-            self.children.setdefault(self.owner, set()).add(entity_path)
 
 
 class UsdRerunLogger:
@@ -159,10 +142,7 @@ class UsdRerunLogger:
             save_path=save_path,
             application_id=application_id,
         )
-        self._logged_prims: set[str] = set()
-        self._visual_children: dict[str, set[str]] | None = (
-            None if static_visuals else {}
-        )
+        self._visuals = VisualRecorder(self._recording_stream, static=static_visuals)
         self._last_usd_transforms: dict[
             str, Gf.Matrix4d
         ] = {}  # Track last logged transforms for change detection
@@ -236,23 +216,9 @@ class UsdRerunLogger:
             # Log transforms for all Xformable prims
             log_usd_transform(self._recording_stream, prim, self._last_usd_transforms)
 
-            if entity_path not in self._logged_prims:
-                visual_stream = self._recording_stream
-                if self._visual_children is not None:
-                    visual_stream = _TemporalVisualStream(
-                        self._recording_stream, entity_path, self._visual_children
-                    )
-                log_visuals(visual_stream, prim)
-                self._logged_prims.add(entity_path)
+            self._visuals.record(entity_path, prim_visuals(prim))
 
-        removed = self._last_usd_transforms.keys() - current_paths
-        if self._visual_children is not None:
-            for owner in self._visual_children.keys() - current_paths:
-                for child in self._visual_children[owner]:
-                    self._recording_stream.log(child, rr.Clear.flat())
-                del self._visual_children[owner]
-            self._logged_prims = current_paths
-
-        for path in removed:
+        self._visuals.clear_removed(current_paths)
+        for path in self._last_usd_transforms.keys() - current_paths:
             self._recording_stream.log(path, rr.Clear.flat())
             del self._last_usd_transforms[path]

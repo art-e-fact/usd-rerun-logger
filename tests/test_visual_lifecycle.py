@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+import pytest
 import rerun as rr
 from pxr import Usd, UsdGeom
 
@@ -90,3 +91,49 @@ def test_default_geometry_is_static_and_emitted_once():
     ]
     assert len(boxes) == 1
     assert boxes[0].kwargs["static"] is True
+
+
+@pytest.mark.parametrize("static", [True, False])
+def test_points_only_mesh_uses_the_recording_policy(static):
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/points")
+    mesh.CreatePointsAttr([(1, 2, 3)])
+    UsdGeom.Mesh.Define(stage, "/empty")
+    stream = rr.RecordingStream("point-cloud")
+    logger = UsdRerunLogger(stage, recording_stream=stream, static_visuals=static)
+    with patch.object(rr.RecordingStream, "log", autospec=True) as log:
+        logger.log_stage()
+    points = [
+        (call.args[1], call.kwargs["static"])
+        for call in log.call_args_list
+        if isinstance(call.args[2], rr.Points3D)
+    ]
+    assert points == [("/points", static)]
+
+
+def test_partial_mesh_write_clears_only_the_subset_that_was_written():
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/mesh")
+    mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
+    mesh.CreateFaceVertexCountsAttr([3])
+    mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+    for name in ("first", "second"):
+        UsdGeom.Subset.CreateGeomSubset(mesh, name, UsdGeom.Tokens.face, [0])
+    stream = rr.RecordingStream("partial-mesh")
+    logger = UsdRerunLogger(stage, recording_stream=stream, static_visuals=False)
+
+    def fail_second_subset(stream, path, geometry, **kwargs):
+        if path == "/mesh/second":
+            raise RuntimeError("write failed")
+
+    with patch.object(rr.RecordingStream, "log", autospec=True) as log:
+        log.side_effect = fail_second_subset
+        with pytest.raises(RuntimeError, match="write failed"):
+            logger.log_stage()
+        log.reset_mock()
+        stage.RemovePrim("/mesh")
+        logger.log_stage()
+    assert sorted(call.args[1] for call in log.call_args_list) == [
+        "/mesh",
+        "/mesh/first",
+    ]
