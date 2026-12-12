@@ -1,8 +1,10 @@
+from .util import VisualStream
+
 from pxr import Usd, UsdGeom
 import rerun as rr
 
 
-def log_cube(recording_stream: rr.RecordingStream, prim: Usd.Prim):
+def log_cube(recording_stream: VisualStream, prim: Usd.Prim):
     """Log a cube prim as a Rerun box."""
     cube = UsdGeom.Cube(prim)
     entity_path = str(prim.GetPath())

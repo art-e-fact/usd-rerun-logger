@@ -3,9 +3,10 @@ from pxr import Usd, UsdGeom
 import rerun as rr
 
 from .shader import extract_color_map
+from .util import VisualStream
 
 
-def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
+def log_mesh(recording_stream: VisualStream, prim: Usd.Prim):
     """Log mesh geometry to Rerun."""
     mesh = UsdGeom.Mesh(prim)
     entity_path = str(prim.GetPath())

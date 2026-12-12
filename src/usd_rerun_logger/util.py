@@ -5,11 +5,20 @@ import importlib
 import os
 from pathlib import Path
 import tempfile
+from typing import Protocol
 from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import urlopen
 from PIL import Image
 import rerun as rr
+
+
+class VisualStream(Protocol):
+    """The part of a recording stream used by the visual encoders."""
+
+    def log(
+        self, entity_path: str, entity: rr.AsComponents, /, *, static: bool
+    ) -> None: ...
 
 
 def assert_usd_core_dependency() -> None:

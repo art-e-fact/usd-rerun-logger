@@ -58,6 +58,13 @@ logger = UsdRerunLogger(stage)
 logger.log_stage()
 ```
 
+For a scene that spawns and removes objects, construct the logger with
+`static_visuals=False` before the first sample. Set the recording time before
+each call to `log_stage()`, using increasing times on the same timeline. A cube or mesh recreated at the same path gets new
+geometry once the logger has sampled its absence. Earlier frames keep their
+original geometry. Edits to a continuously present mesh or material are outside
+this mode's scope.
+
 ## Log Isaac Sim scenes
 ```py
 from usd_rerun_logger import UsdRerunLogger

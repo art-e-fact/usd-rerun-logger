@@ -19,6 +19,24 @@ __all__ = [
 ]
 
 
+class _TemporalVisualStream:
+    """Write geometry at the sample time and track child entities emitted by its prim."""
+
+    def __init__(
+        self, stream: rr.RecordingStream, owner: str, children: dict[str, set[str]]
+    ):
+        self.stream = stream
+        self.owner = owner
+        self.children = children
+
+    def log(
+        self, entity_path: str, entity: rr.AsComponents, /, *, static: bool
+    ) -> None:
+        self.stream.log(entity_path, entity, static=False)
+        if entity_path != self.owner:
+            self.children.setdefault(self.owner, set()).add(entity_path)
+
+
 class UsdRerunLogger:
     """Logs USD (Universal Scene Description) stages to Rerun.io for visualization.
 
@@ -51,6 +69,11 @@ class UsdRerunLogger:
         Application ID for the Rerun recording. Used when creating a new recording
         stream (either via ``save_path`` or when falling back to a new stream).
         Defaults to ``"usd_logger"`` if not provided.
+    static_visuals:
+        Geometry is static by default. Set this to ``False`` to record geometry
+        on the stream's current timeline when a prim appears, disappears, or
+        returns after an observed absence. Set the stream time before each sample.
+        Geometry and material edits to a continuously present prim are not sampled.
 
     Attributes
     ----------
@@ -61,14 +84,13 @@ class UsdRerunLogger:
 
     Notes
     -----
-    - Meshes are logged only once (on first encounter) and tracked internally to
-      avoid redundant logging.
+    - Geometry is encoded once per path in static mode and once per observed
+      lifetime in temporal mode.
     - Transforms are logged every time :meth:`log_stage` is called, but only if
       they have changed since the last call.
     - Prims with ``purpose`` set to ``guide`` are skipped, along with their children.
     - Instance proxies (referenced/instanced prims) are traversed and logged.
-    - When a prim is removed from the stage, it is automatically cleared from
-      the Rerun recording.
+    - Removing a prim clears its temporal data at the current stream time.
 
     Examples
     --------
@@ -127,6 +149,8 @@ class UsdRerunLogger:
         recording_stream: rr.RecordingStream | None = None,
         save_path: Path | str | None = None,
         application_id: str | None = None,
+        *,
+        static_visuals: bool = True,
     ):
         """Create the USD Rerun logger."""
         self._stage = stage
@@ -135,7 +159,10 @@ class UsdRerunLogger:
             save_path=save_path,
             application_id=application_id,
         )
-        self._logged_meshes = set()  # Track which meshes we've already logged
+        self._logged_prims: set[str] = set()
+        self._visual_children: dict[str, set[str]] | None = (
+            None if static_visuals else {}
+        )
         self._last_usd_transforms: dict[
             str, Gf.Matrix4d
         ] = {}  # Track last logged transforms for change detection
@@ -169,15 +196,14 @@ class UsdRerunLogger:
 
         Traverses all prims in the stage and logs their transforms and visual
         geometry. Transforms are only re-logged if they have changed since the
-        last call. Meshes and other visual geometry are logged only once on
-        first encounter.
+        last call. Temporal visuals are re-encoded when a prim returns after
+        an observed absence.
 
         Prims with ``purpose`` set to ``guide`` are skipped along with their
         children. Path filters (if configured) are applied to include/exclude
         specific prim paths.
 
-        When prims are removed from the stage between calls, they are
-        automatically cleared from the Rerun recording.
+        Removing a prim between calls clears its temporal data at the current time.
         """
         # Traverse all prims in the stage
         current_paths = set()
@@ -210,13 +236,23 @@ class UsdRerunLogger:
             # Log transforms for all Xformable prims
             log_usd_transform(self._recording_stream, prim, self._last_usd_transforms)
 
-            if entity_path not in self._logged_meshes:
-                # Log visuals for Mesh prims
-                log_visuals(self._recording_stream, prim)
-                self._logged_meshes.add(entity_path)
+            if entity_path not in self._logged_prims:
+                visual_stream = self._recording_stream
+                if self._visual_children is not None:
+                    visual_stream = _TemporalVisualStream(
+                        self._recording_stream, entity_path, self._visual_children
+                    )
+                log_visuals(visual_stream, prim)
+                self._logged_prims.add(entity_path)
 
-        # Clear the logged paths that are no longer present in the stage
-        for path in list(self._last_usd_transforms.keys()):
-            if path not in current_paths:
-                self._recording_stream.log(path, rr.Clear.flat())
-                del self._last_usd_transforms[path]
+        removed = self._last_usd_transforms.keys() - current_paths
+        if self._visual_children is not None:
+            for owner in self._visual_children.keys() - current_paths:
+                for child in self._visual_children[owner]:
+                    self._recording_stream.log(child, rr.Clear.flat())
+                del self._visual_children[owner]
+            self._logged_prims = current_paths
+
+        for path in removed:
+            self._recording_stream.log(path, rr.Clear.flat())
+            del self._last_usd_transforms[path]
