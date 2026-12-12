@@ -17,6 +17,7 @@ from .visual import prim_visuals  # noqa: E402
 
 __all__ = [
     "UsdRerunLogger",
+    "TemporalUsdRerunLogger",
 ]
 
 
@@ -52,11 +53,6 @@ class UsdRerunLogger:
         Application ID for the Rerun recording. Used when creating a new recording
         stream (either via ``save_path`` or when falling back to a new stream).
         Defaults to ``"usd_logger"`` if not provided.
-    static_visuals:
-        Geometry is static by default. Set this to ``False`` to record geometry
-        on the stream's current timeline when a prim appears, disappears, or
-        returns after an observed absence. Set the stream time before each sample.
-        Geometry and material edits to a continuously present prim are not sampled.
 
     Attributes
     ----------
@@ -67,8 +63,8 @@ class UsdRerunLogger:
 
     Notes
     -----
-    - Geometry is encoded once per path in static mode and once per observed
-      lifetime in temporal mode.
+    - Geometry is static and encoded once per path. To record object lifetimes
+      on a timeline, use :class:`TemporalUsdRerunLogger`.
     - Transforms are logged every time :meth:`log_stage` is called, but only if
       they have changed since the last call.
     - Prims with ``purpose`` set to ``guide`` are skipped, along with their children.
@@ -125,6 +121,8 @@ class UsdRerunLogger:
            logger.log_stage()
     """
 
+    _static_geometry = True
+
     def __init__(
         self,
         stage: Usd.Stage,
@@ -132,8 +130,6 @@ class UsdRerunLogger:
         recording_stream: rr.RecordingStream | None = None,
         save_path: Path | str | None = None,
         application_id: str | None = None,
-        *,
-        static_visuals: bool = True,
     ):
         """Create the USD Rerun logger."""
         self._stage = stage
@@ -142,7 +138,9 @@ class UsdRerunLogger:
             save_path=save_path,
             application_id=application_id,
         )
-        self._visuals = VisualRecorder(self._recording_stream, static=static_visuals)
+        self._visuals = VisualRecorder(
+            self._recording_stream, static=self._static_geometry
+        )
         self._last_usd_transforms: dict[
             str, Gf.Matrix4d
         ] = {}  # Track last logged transforms for change detection
@@ -222,3 +220,16 @@ class UsdRerunLogger:
         for path in self._last_usd_transforms.keys() - current_paths:
             self._recording_stream.log(path, rr.Clear.flat())
             del self._last_usd_transforms[path]
+
+
+class TemporalUsdRerunLogger(UsdRerunLogger):
+    """Record when USD meshes and cubes appear, disappear, or return.
+
+    Set increasing times on the recording stream and call :meth:`log_stage`
+    after each stage update. Geometry is written once per observed lifetime.
+    Sampling a prim's absence allows new geometry at the same path to be
+    recorded without changing earlier frames. Edits to continuously present
+    geometry and materials are outside the scope of this logger.
+    """
+
+    _static_geometry = False

@@ -6,13 +6,13 @@ import pytest
 import rerun as rr
 from pxr import Usd, UsdGeom
 
-from usd_rerun_logger import UsdRerunLogger
+from usd_rerun_logger import TemporalUsdRerunLogger, UsdRerunLogger
 
 
 def test_temporal_cube_is_emitted_once_per_observed_lifetime():
     stage = Usd.Stage.CreateInMemory()
     stream = rr.RecordingStream("cube-lifetime")
-    logger = UsdRerunLogger(stage, recording_stream=stream, static_visuals=False)
+    logger = TemporalUsdRerunLogger(stage, recording_stream=stream)
     with patch.object(rr.RecordingStream, "log", autospec=True) as log:
         logger.log_stage()
         assert not log.called
@@ -45,9 +45,7 @@ def test_temporal_cube_is_emitted_once_per_observed_lifetime():
 def test_removed_mesh_clears_only_emitted_subsets_even_with_parent_only_filter():
     stage = Usd.Stage.CreateInMemory()
     stream = rr.RecordingStream("subset-lifetime")
-    logger = UsdRerunLogger(
-        stage, path_filter="/mesh", recording_stream=stream, static_visuals=False
-    )
+    logger = TemporalUsdRerunLogger(stage, path_filter="/mesh", recording_stream=stream)
     with patch.object(rr.RecordingStream, "log", autospec=True) as log:
         for subset_name in ("left", "right"):
             mesh = UsdGeom.Mesh.Define(stage, "/mesh")
@@ -93,14 +91,17 @@ def test_default_geometry_is_static_and_emitted_once():
     assert boxes[0].kwargs["static"] is True
 
 
-@pytest.mark.parametrize("static", [True, False])
-def test_points_only_mesh_uses_the_recording_policy(static):
+@pytest.mark.parametrize(
+    ("logger_type", "static"),
+    [(UsdRerunLogger, True), (TemporalUsdRerunLogger, False)],
+)
+def test_points_only_mesh_uses_the_recording_policy(logger_type, static):
     stage = Usd.Stage.CreateInMemory()
     mesh = UsdGeom.Mesh.Define(stage, "/points")
     mesh.CreatePointsAttr([(1, 2, 3)])
     UsdGeom.Mesh.Define(stage, "/empty")
     stream = rr.RecordingStream("point-cloud")
-    logger = UsdRerunLogger(stage, recording_stream=stream, static_visuals=static)
+    logger = logger_type(stage, recording_stream=stream)
     with patch.object(rr.RecordingStream, "log", autospec=True) as log:
         logger.log_stage()
     points = [
@@ -120,7 +121,7 @@ def test_partial_mesh_write_clears_only_the_subset_that_was_written():
     for name in ("first", "second"):
         UsdGeom.Subset.CreateGeomSubset(mesh, name, UsdGeom.Tokens.face, [0])
     stream = rr.RecordingStream("partial-mesh")
-    logger = UsdRerunLogger(stage, recording_stream=stream, static_visuals=False)
+    logger = TemporalUsdRerunLogger(stage, recording_stream=stream)
 
     def fail_second_subset(stream, path, geometry, **kwargs):
         if path == "/mesh/second":

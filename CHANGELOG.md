@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Record the appearance, removal and recreation of USD geometry with `UsdRerunLogger(static_visuals=False)`.
+- Record the appearance, removal and recreation of USD geometry with `TemporalUsdRerunLogger`.
 
 ### Changed
 - Compact mesh subset payloads by omitting unreferenced vertices.

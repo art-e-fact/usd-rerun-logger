@@ -58,15 +58,24 @@ logger = UsdRerunLogger(stage)
 logger.log_stage()
 ```
 
-By default geometry is static, so a single stage snapshot is visible on every
-timeline. For a scene that spawns or removes objects, construct the logger with
-`static_visuals=False` before the first sample. The first frame alone cannot tell the logger
-whether a prim's lifetime should be recorded.
+Use `UsdRerunLogger` for geometry that should be visible on every timeline.
+For a scene that spawns or removes objects, use `TemporalUsdRerunLogger` and
+sample the stage at increasing times on the same timeline.
 
-Set increasing times on the same timeline before calling `log_stage()`. If a
-cube or mesh disappears for a sample and returns at the same path, earlier
-frames keep the original geometry. Edits to a continuously present mesh or
-material are outside this mode's scope.
+```py
+from usd_rerun_logger import TemporalUsdRerunLogger
+
+logger = TemporalUsdRerunLogger(stage, recording_stream=stream)
+stream.set_time("frame", sequence=0)
+logger.log_stage()
+stage.RemovePrim("/cube")
+stream.set_time("frame", sequence=1)
+logger.log_stage()
+```
+
+A cube or mesh that returns after an observed absence gets new geometry at that
+frame. Earlier frames keep the original geometry. Edits to a continuously
+present mesh or material are outside this logger's scope.
 
 ## Log Isaac Sim scenes
 ```py
