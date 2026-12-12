@@ -1,35 +1,32 @@
+from collections.abc import Iterator
+
 import numpy as np
 from pxr import Usd, UsdGeom
 import rerun as rr
 
 from .shader import extract_color_map
+from ._visual_recorder import VisualRecorder
 
 
-def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
-    """Log mesh geometry to Rerun."""
+def mesh_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
+    """Yield the Rerun geometry emitted by a mesh and its subsets."""
     mesh = UsdGeom.Mesh(prim)
     entity_path = str(prim.GetPath())
 
-    # Get vertex positions
-    points_attr = mesh.GetPointsAttr()
-    if not points_attr:
+    points = mesh.GetPointsAttr().Get()
+    if points is None:
         return
-    vertices = np.array(points_attr.Get())
+    vertices = np.array(points)
 
-    # Get face vertex indices
-    face_vertex_indices_attr = mesh.GetFaceVertexIndicesAttr()
-    face_vertex_counts_attr = mesh.GetFaceVertexCountsAttr()
-
-    if not face_vertex_indices_attr or not face_vertex_counts_attr:
-        recording_stream.log(entity_path, rr.Points3D(positions=vertices), static=True)
-        return
-
-    face_vertex_indices = np.array(face_vertex_indices_attr.Get())
-    face_vertex_counts = np.array(face_vertex_counts_attr.Get())
+    face_vertex_indices = mesh.GetFaceVertexIndicesAttr().Get()
+    face_vertex_counts = mesh.GetFaceVertexCountsAttr().Get()
 
     if face_vertex_indices is None or face_vertex_counts is None:
-        recording_stream.log(entity_path, rr.Points3D(positions=vertices), static=True)
+        yield entity_path, rr.Points3D(positions=vertices)
         return
+
+    face_vertex_indices = np.asarray(face_vertex_indices)
+    face_vertex_counts = np.asarray(face_vertex_counts)
 
     # --- Handle UVs ---
     # Use UsdGeom.PrimvarsAPI to handle indexed vs non-indexed primvars correctly
@@ -224,7 +221,7 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
 
             texture_buffer, color = extract_color_map(subset.GetPrim())
 
-            recording_stream.log(
+            yield (
                 str(subset.GetPath()),
                 rr.Mesh3D(
                     vertex_positions=subset_vertices,
@@ -234,13 +231,12 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
                     albedo_texture=texture_buffer,
                     albedo_factor=color,
                 ),
-                static=True,
             )
 
     else:
         texture_buffer, color = extract_color_map(prim)
 
-        recording_stream.log(
+        yield (
             entity_path,
             rr.Mesh3D(
                 vertex_positions=vertices,
@@ -250,5 +246,9 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
                 albedo_texture=texture_buffer,
                 albedo_factor=color,
             ),
-            static=True,
         )
+
+
+def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
+    """Log mesh geometry as static data."""
+    VisualRecorder(recording_stream).record(str(prim.GetPath()), mesh_visuals(prim))

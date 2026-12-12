@@ -58,6 +58,25 @@ logger = UsdRerunLogger(stage)
 logger.log_stage()
 ```
 
+Use `UsdRerunLogger` for geometry that should be visible on every timeline.
+For a scene that spawns or removes objects, use `TemporalUsdRerunLogger` and
+sample the stage at increasing times on the same timeline.
+
+```py
+from usd_rerun_logger import TemporalUsdRerunLogger
+
+logger = TemporalUsdRerunLogger(stage, recording_stream=stream)
+stream.set_time("frame", sequence=0)
+logger.log_stage()
+stage.RemovePrim("/cube")
+stream.set_time("frame", sequence=1)
+logger.log_stage()
+```
+
+A cube or mesh that returns after an observed absence gets new geometry at that
+frame. Earlier frames keep the original geometry. Edits to a continuously
+present mesh or material are outside this logger's scope.
+
 ## Log Isaac Sim scenes
 ```py
 from usd_rerun_logger import UsdRerunLogger

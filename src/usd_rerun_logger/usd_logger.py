@@ -12,10 +12,12 @@ from pxr import Gf, Usd, UsdGeom  # noqa: E402
 
 from .transfom import log_usd_transform  # noqa: E402
 from .util import get_recording_stream  # noqa: E402
-from .visual import log_visuals  # noqa: E402
+from ._visual_recorder import VisualRecorder  # noqa: E402
+from .visual import prim_visuals  # noqa: E402
 
 __all__ = [
     "UsdRerunLogger",
+    "TemporalUsdRerunLogger",
 ]
 
 
@@ -61,14 +63,13 @@ class UsdRerunLogger:
 
     Notes
     -----
-    - Meshes are logged only once (on first encounter) and tracked internally to
-      avoid redundant logging.
+    - Geometry is static and encoded once per path. To record object lifetimes
+      on a timeline, use :class:`TemporalUsdRerunLogger`.
     - Transforms are logged every time :meth:`log_stage` is called, but only if
       they have changed since the last call.
     - Prims with ``purpose`` set to ``guide`` are skipped, along with their children.
     - Instance proxies (referenced/instanced prims) are traversed and logged.
-    - When a prim is removed from the stage, it is automatically cleared from
-      the Rerun recording.
+    - Removing a prim clears its temporal data at the current stream time.
 
     Examples
     --------
@@ -120,6 +121,8 @@ class UsdRerunLogger:
            logger.log_stage()
     """
 
+    _static_geometry = True
+
     def __init__(
         self,
         stage: Usd.Stage,
@@ -135,7 +138,9 @@ class UsdRerunLogger:
             save_path=save_path,
             application_id=application_id,
         )
-        self._logged_meshes = set()  # Track which meshes we've already logged
+        self._visuals = VisualRecorder(
+            self._recording_stream, static=self._static_geometry
+        )
         self._last_usd_transforms: dict[
             str, Gf.Matrix4d
         ] = {}  # Track last logged transforms for change detection
@@ -169,15 +174,14 @@ class UsdRerunLogger:
 
         Traverses all prims in the stage and logs their transforms and visual
         geometry. Transforms are only re-logged if they have changed since the
-        last call. Meshes and other visual geometry are logged only once on
-        first encounter.
+        last call. Temporal visuals are re-encoded when a prim returns after
+        an observed absence.
 
         Prims with ``purpose`` set to ``guide`` are skipped along with their
         children. Path filters (if configured) are applied to include/exclude
         specific prim paths.
 
-        When prims are removed from the stage between calls, they are
-        automatically cleared from the Rerun recording.
+        Removing a prim between calls clears its temporal data at the current time.
         """
         # Traverse all prims in the stage
         current_paths = set()
@@ -210,13 +214,22 @@ class UsdRerunLogger:
             # Log transforms for all Xformable prims
             log_usd_transform(self._recording_stream, prim, self._last_usd_transforms)
 
-            if entity_path not in self._logged_meshes:
-                # Log visuals for Mesh prims
-                log_visuals(self._recording_stream, prim)
-                self._logged_meshes.add(entity_path)
+            self._visuals.record(entity_path, prim_visuals(prim))
 
-        # Clear the logged paths that are no longer present in the stage
-        for path in list(self._last_usd_transforms.keys()):
-            if path not in current_paths:
-                self._recording_stream.log(path, rr.Clear.flat())
-                del self._last_usd_transforms[path]
+        self._visuals.clear_removed(current_paths)
+        for path in self._last_usd_transforms.keys() - current_paths:
+            self._recording_stream.log(path, rr.Clear.flat())
+            del self._last_usd_transforms[path]
+
+
+class TemporalUsdRerunLogger(UsdRerunLogger):
+    """Record when USD meshes and cubes appear, disappear, or return.
+
+    Set increasing times on the recording stream and call :meth:`log_stage`
+    after each stage update. Geometry is written once per observed lifetime.
+    Sampling a prim's absence allows new geometry at the same path to be
+    recorded without changing earlier frames. Edits to continuously present
+    geometry and materials are outside the scope of this logger.
+    """
+
+    _static_geometry = False
