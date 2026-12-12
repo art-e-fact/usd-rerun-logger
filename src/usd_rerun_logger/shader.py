@@ -1,8 +1,9 @@
 import os
+from collections.abc import Iterator
 
 import numpy as np
 from PIL import Image
-from pxr import Gf, Sdf, Usd, UsdShade
+from pxr import Gf, Sdf, Sdr, Tf, Usd, UsdShade
 
 from usd_rerun_logger.util import download_image, is_url
 
@@ -67,99 +68,106 @@ def _resolve_asset_path(asset_path) -> str | None:
     return None
 
 
-def _get_image_texture_path(prim: Usd.Prim) -> str | Gf.Vec3f | None:
-    """
-    Get material color or texture path.
-    Returns: texture_path or None
-    """
-    binding_api = UsdShade.MaterialBindingAPI(prim)
-    material: UsdShade.Material = binding_api.ComputeBoundMaterial()[0]
-    if not material:
-        print(f"No material found for prim {prim.GetPath()}.")
-        return None
+def _shader_default_color(shader: UsdShade.Shader) -> Gf.Vec3f | None:
+    if shader.GetImplementationSource() == UsdShade.Tokens.id:
+        identifier = shader.GetIdAttr().Get()
+        nodes = (
+            [Sdr.Registry().GetShaderNodeByIdentifier(identifier)] if identifier else []
+        )
+    else:
+        nodes = (
+            shader.GetShaderNodeForSourceType(t)
+            for t in shader.GetSourceTypes() or [""]
+        )
 
-    shader: UsdShade.Shader = material.ComputeSurfaceSource()[0]
-
-    # If no shader found, try to find connected shader from the material's mdl:surface output
-    if not shader:
-        mdl_surface = material.GetOutput("mdl:surface")
-        if mdl_surface and mdl_surface.HasConnectedSource():
-            source, sourceName, sourceType = mdl_surface.GetConnectedSource()
-            shader = UsdShade.Shader(source)
-        else:
-            return None
-
-    diffuse_color = shader.GetInput("diffuseColor")
-    if diffuse_color:
-        diffuse_color_source = diffuse_color.GetConnectedSource()
-
-        if diffuse_color_source:
-            diffuse_color_source: UsdShade.ConnectableAPI = diffuse_color_source[0]
-
-            diffuse_color_source_file = diffuse_color_source.GetInput("file")
-            diffuse_color_source_file_path = diffuse_color_source_file.Get()
-
-            if not diffuse_color_source_file_path or not isinstance(
-                diffuse_color_source_file_path, Sdf.AssetPath
-            ):
-                print("Diffuse color source is not a valid texture file path.")
-                return None
-
-            return _resolve_asset_path(diffuse_color_source_file_path)
-        else:
-            val = diffuse_color.Get()
-            if val:
-                if isinstance(val, Sdf.AssetPath):
-                    return _resolve_asset_path(val)
-                elif isinstance(val, Gf.Vec3f):
-                    return val
-
-    diffuse_texture = shader.GetInput("diffuse_texture")
-    if diffuse_texture:
-        # Check for connected source
-        diffuse_texture_source = diffuse_texture.GetConnectedSource()
-        if diffuse_texture_source:
-            source, input_name, _ = diffuse_texture_source
-            diffuse_texture_source_file = source.GetInput(input_name).Get()
-            resolved_path = _resolve_asset_path(diffuse_texture_source_file)
-            if resolved_path:
-                return resolved_path
-
-        # Check for direct value
-        resolved_path = _resolve_asset_path(diffuse_texture.Get())
-        if resolved_path:
-            return resolved_path
-
-    # Fallback to diffuse_color_constant if texture is missing or invalid
-    diffuse_color_constant = shader.GetInput("diffuse_color_constant")
-    if diffuse_color_constant:
-        val = diffuse_color_constant.Get()
-        if val and isinstance(val, Gf.Vec3f):
-            return val
-
-    diffuse_color_texture = shader.GetInput("base_color_texture")
-    if diffuse_color_texture and diffuse_color_texture.HasConnectedSource():
-        diffuse_texture_source = diffuse_color_texture.GetConnectedSource()[0]
-        diffuse_texture_source_file: Sdf.AssetPath = diffuse_texture_source.GetInput(
-            "texture"
-        ).Get()
-        resolved_path = _resolve_asset_path(diffuse_texture_source_file)
-        if resolved_path:
-            return resolved_path
-        else:
-            print("Diffuse texture source is not a valid texture file path.")
-
-    print(f"Failed to parse color for prim {prim.GetPath()}.")
+    for node in nodes:
+        if node:
+            for name in ("diffuseColor", "diffuse_color_constant"):
+                prop = node.GetShaderInput(name)
+                value = prop.GetDefaultValue() if prop else None
+                if isinstance(value, Gf.Vec3f):
+                    return value
     return None
 
 
-def extract_color_map(prim: Usd.Prim) -> tuple[np.ndarray | None, Gf.Vec3f | None]:
-    """Extract color map from the material bound to the given prim."""
-    texture_path = _get_image_texture_path(prim)
-    if isinstance(texture_path, str):
-        texture_buffer = _load_texture(prim.GetStage(), texture_path)
-        return texture_buffer, None
-    elif isinstance(texture_path, Gf.Vec3f):
-        return None, texture_path
-    else:
-        return None, None
+def _color_sources(prim: Usd.Prim) -> Iterator[Gf.Vec3f | Sdf.AssetPath]:
+    """Yield supported colors and texture assets in material priority order."""
+    material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
+    if not material:
+        return
+    shader = (
+        material.ComputeSurfaceSource()[0] or material.ComputeSurfaceSource("mdl")[0]
+    )
+    if not shader:
+        return
+
+    diffuse = shader.GetInput("diffuseColor")
+    texture = shader.GetInput("diffuse_texture")
+    constant = shader.GetInput("diffuse_color_constant")
+    base_texture = shader.GetInput("base_color_texture")
+    if diffuse:
+        source = diffuse.GetConnectedSource()
+        if source:
+            file_input = source[0].GetInput("file")
+            asset = file_input.Get() if file_input else None
+            if isinstance(asset, Sdf.AssetPath):
+                yield asset
+            return
+        value = diffuse.Get()
+        if isinstance(value, (Sdf.AssetPath, Gf.Vec3f)):
+            yield value
+            return
+
+    if texture:
+        source = texture.GetConnectedSource()
+        if source:
+            file_input = source[0].GetInput(source[1])
+            asset = file_input.Get() if file_input else None
+            if isinstance(asset, Sdf.AssetPath):
+                yield asset
+        asset = texture.Get()
+        if isinstance(asset, Sdf.AssetPath) and asset.path:
+            yield asset
+
+    if constant:
+        value = constant.Get()
+        if isinstance(value, Gf.Vec3f):
+            yield value
+            return
+    if base_texture and (source := base_texture.GetConnectedSource()):
+        file_input = source[0].GetInput("texture")
+        asset = file_input.Get() if file_input else None
+        if isinstance(asset, Sdf.AssetPath):
+            yield asset
+
+    # A blocked value or unsupported connection must not acquire a registry default.
+    if any(
+        inp
+        and (inp.GetAttr().HasAuthoredValueOpinion() or inp.GetAttr().GetConnections())
+        for inp in (diffuse, texture, constant, base_texture)
+    ):
+        return
+    try:
+        color = _shader_default_color(shader)
+    except Tf.ErrorException as error:
+        print(f"Failed to read shader definition for {shader.GetPath()}: {error}")
+        return
+    if color is not None:
+        yield color
+
+
+def extract_color_map(
+    prim: Usd.Prim, *, load_textures: bool = True
+) -> tuple[np.ndarray | None, Gf.Vec3f | None]:
+    """Extract a bound material's diffuse color or, for textured geometry, its image."""
+    for value in _color_sources(prim):
+        if isinstance(value, Gf.Vec3f):
+            return None, value
+        if not load_textures:
+            break
+        path = _resolve_asset_path(value)
+        if path:
+            return _load_texture(prim.GetStage(), path), None
+    if load_textures:
+        print(f"Failed to parse color for prim {prim.GetPath()}.")
+    return None, None

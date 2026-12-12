@@ -10,26 +10,20 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
     mesh = UsdGeom.Mesh(prim)
     entity_path = str(prim.GetPath())
 
-    # Get vertex positions
-    points_attr = mesh.GetPointsAttr()
-    if not points_attr:
+    points = mesh.GetPointsAttr().Get()
+    if points is None:
         return
-    vertices = np.array(points_attr.Get())
+    vertices = np.array(points)
 
-    # Get face vertex indices
-    face_vertex_indices_attr = mesh.GetFaceVertexIndicesAttr()
-    face_vertex_counts_attr = mesh.GetFaceVertexCountsAttr()
-
-    if not face_vertex_indices_attr or not face_vertex_counts_attr:
-        recording_stream.log(entity_path, rr.Points3D(positions=vertices), static=True)
-        return
-
-    face_vertex_indices = np.array(face_vertex_indices_attr.Get())
-    face_vertex_counts = np.array(face_vertex_counts_attr.Get())
+    face_vertex_indices = mesh.GetFaceVertexIndicesAttr().Get()
+    face_vertex_counts = mesh.GetFaceVertexCountsAttr().Get()
 
     if face_vertex_indices is None or face_vertex_counts is None:
         recording_stream.log(entity_path, rr.Points3D(positions=vertices), static=True)
         return
+
+    face_vertex_indices = np.asarray(face_vertex_indices)
+    face_vertex_counts = np.asarray(face_vertex_counts)
 
     # --- Handle UVs ---
     # Use UsdGeom.PrimvarsAPI to handle indexed vs non-indexed primvars correctly
@@ -76,6 +70,13 @@ def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
         and len(texcoords) != len(vertices)
     ):
         should_flatten = True
+
+    if face_vertex_indices.size and (
+        face_vertex_indices.min() < 0 or face_vertex_indices.max() >= len(vertices)
+    ):
+        raise ValueError(
+            f"{entity_path}: face vertex index outside point range [0, {len(vertices)})"
+        )
 
     triangles_list = None
 
