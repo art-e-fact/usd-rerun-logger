@@ -96,24 +96,69 @@ def test_subset_payload_keeps_full_arrays_with_uniform_normals():
     assert payload.triangle_indices.as_arrow_array().to_pylist() == [[2, 0, 3]]
 
 
-@pytest.mark.parametrize("index", [-1, 3])
+@pytest.mark.parametrize(
+    ("indices", "counts"),
+    [([0, 1, -1], [3]), ([0, 1, 3], [3]), ([0, 1, 2], [4]), ([0, 1, 2, 0], [3])],
+    ids=[
+        "negative-index",
+        "index-past-points",
+        "counts-exceed-indices",
+        "indices-exceed-counts",
+    ],
+)
 @pytest.mark.parametrize("variant", ["indexed", "subset", "face-varying"])
-def test_out_of_range_face_vertex_index_rejected_before_mesh_is_logged(index, variant):
+def test_mesh_with_invalid_topology_is_skipped_with_one_warning(
+    indices, counts, variant, capsys
+):
     stage = Usd.Stage.CreateInMemory()
-    mesh = UsdGeom.Mesh.Define(stage, "/mesh")
+    mesh = UsdGeom.Mesh.Define(stage, "/bad")
     mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
-    mesh.CreateFaceVertexCountsAttr([3])
-    mesh.CreateFaceVertexIndicesAttr([0, 1, index])
+    mesh.CreateFaceVertexCountsAttr(counts)
+    mesh.CreateFaceVertexIndicesAttr(indices)
     if variant == "subset":
         UsdGeom.Subset.CreateGeomSubset(mesh, "subset", UsdGeom.Tokens.face, [0])
     if variant == "face-varying":
         mesh.CreateNormalsAttr([(0, 0, 1)] * 3)
         mesh.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
+    # Traversed after the bad mesh: the rest of the stage must still be logged.
+    UsdGeom.Cube.Define(stage, "/cube")
 
     stream = rr.RecordingStream("subset-test")
-    with (
-        patch.object(rr.RecordingStream, "log", autospec=True) as log,
-        pytest.raises(ValueError, match="/mesh.*face vertex index"),
-    ):
+    logger = UsdRerunLogger(stage, recording_stream=stream)
+    with patch.object(rr.RecordingStream, "log", autospec=True) as log:
+        logger.log_stage()
+        logger.log_stage()
+
+    geometry = {
+        call.args[1]: type(call.args[2])
+        for call in log.call_args_list
+        if isinstance(call.args[2], (rr.Mesh3D, rr.Points3D, rr.Boxes3D))
+    }
+    assert geometry == {"/cube": rr.Boxes3D}
+    assert capsys.readouterr().out.count("Skipping mesh /bad: ") == 1
+
+
+def test_mesh_with_int64_topology_arrays_is_logged():
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    layer.ImportFromString(
+        """#usda 1.0
+        def Mesh "mesh"
+        {
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            int64[] faceVertexCounts = [3]
+            int64[] faceVertexIndices = [0, 1, 2]
+        }
+        """
+    )
+    stage = Usd.Stage.Open(layer)
+
+    stream = rr.RecordingStream("subset-test")
+    with patch.object(rr.RecordingStream, "log", autospec=True) as log:
         UsdRerunLogger(stage, recording_stream=stream).log_stage()
-    assert not any(isinstance(call.args[2], rr.Mesh3D) for call in log.call_args_list)
+
+    [mesh] = [
+        call.args[2]
+        for call in log.call_args_list
+        if isinstance(call.args[2], rr.Mesh3D)
+    ]
+    assert mesh.triangle_indices.as_arrow_array().to_pylist() == [[0, 1, 2]]

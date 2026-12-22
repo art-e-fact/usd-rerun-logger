@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the moviepy dependency: `LogRerun`'s default episode trigger no longer imports `gymnasium.utils.save_video`. Install moviepy yourself if your code relied on it being pulled in, for example for Gymnasium's `RecordVideo`.
 
 ### Fixed
-- Preserve solid material colors on cubes and resolve unauthored diffuse colors from registered shader definitions.
-- Report out-of-range mesh face vertex indices before encoding geometry.
+- Fix cubes ignoring their bound material's solid color. A `UsdPreviewSurface` that authors no diffuse color now gets that shader's default, 0.18 grey.
+- Fix `log_stage()` failing on, or logging broken geometry for, a mesh with invalid topology such as an out-of-range face vertex index. Such a mesh is now skipped with a warning.
 - Fix `import usd_rerun_logger` raising `TypeError` with gymnasium>=1.3.0, where `RenderFrame` is no longer a `TypeVar`
 - Fix `log_stage()` failing on a mesh without faces or without points. The first is now logged as a point cloud, the second is skipped with a warning.
 

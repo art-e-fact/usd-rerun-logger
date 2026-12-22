@@ -3,7 +3,7 @@ from collections.abc import Iterator
 
 import numpy as np
 from PIL import Image
-from pxr import Gf, Sdf, Sdr, Tf, Usd, UsdShade
+from pxr import Gf, Sdf, Usd, UsdShade
 
 from usd_rerun_logger.util import download_image, is_url
 
@@ -68,33 +68,10 @@ def _resolve_asset_path(asset_path) -> str | None:
     return None
 
 
-def _shader_default_color(shader: UsdShade.Shader) -> Gf.Vec3f | None:
-    if shader.GetImplementationSource() == UsdShade.Tokens.id:
-        identifier = shader.GetIdAttr().Get()
-        nodes = (
-            [Sdr.Registry().GetShaderNodeByIdentifier(identifier)] if identifier else []
-        )
-    else:
-        nodes = (
-            shader.GetShaderNodeForSourceType(t)
-            for t in shader.GetSourceTypes() or [""]
-        )
-
-    for node in nodes:
-        if node:
-            for name in ("diffuseColor", "diffuse_color_constant"):
-                prop = node.GetShaderInput(name)
-                value = prop.GetDefaultValue() if prop else None
-                if isinstance(value, Gf.Vec3f):
-                    return value
-    return None
-
-
-def _color_sources(prim: Usd.Prim) -> Iterator[Gf.Vec3f | Sdf.AssetPath]:
+def _color_sources(
+    material: UsdShade.Material,
+) -> Iterator[Gf.Vec3f | Sdf.AssetPath]:
     """Yield supported colors and texture assets in material priority order."""
-    material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
-    if not material:
-        return
     shader = (
         material.ComputeSurfaceSource()[0] or material.ComputeSurfaceSource("mdl")[0]
     )
@@ -123,7 +100,7 @@ def _color_sources(prim: Usd.Prim) -> Iterator[Gf.Vec3f | Sdf.AssetPath]:
         if source:
             file_input = source[0].GetInput(source[1])
             asset = file_input.Get() if file_input else None
-            if isinstance(asset, Sdf.AssetPath):
+            if isinstance(asset, Sdf.AssetPath) and asset.path:
                 yield asset
         asset = texture.Get()
         if isinstance(asset, Sdf.AssetPath) and asset.path:
@@ -140,27 +117,28 @@ def _color_sources(prim: Usd.Prim) -> Iterator[Gf.Vec3f | Sdf.AssetPath]:
         if isinstance(asset, Sdf.AssetPath):
             yield asset
 
-    # A blocked value or unsupported connection must not acquire a registry default.
+    # A blocked value or unsupported connection must not acquire the default.
     if any(
         inp
         and (inp.GetAttr().HasAuthoredValueOpinion() or inp.GetAttr().GetConnections())
         for inp in (diffuse, texture, constant, base_texture)
     ):
         return
-    try:
-        color = _shader_default_color(shader)
-    except Tf.ErrorException as error:
-        print(f"Failed to read shader definition for {shader.GetPath()}: {error}")
-        return
-    if color is not None:
-        yield color
+    if shader.GetShaderId() == "UsdPreviewSurface":
+        # The UsdPreviewSurface specification's default diffuseColor.
+        yield Gf.Vec3f(0.18)
 
 
 def extract_color_map(
     prim: Usd.Prim, *, load_textures: bool = True
 ) -> tuple[np.ndarray | None, Gf.Vec3f | None]:
     """Extract a bound material's diffuse color or, for textured geometry, its image."""
-    for value in _color_sources(prim):
+    material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
+    if not material:
+        if load_textures:
+            print(f"No material found for prim {prim.GetPath()}.")
+        return None, None
+    for value in _color_sources(material):
         if isinstance(value, Gf.Vec3f):
             return None, value
         if not load_textures:
