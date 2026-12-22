@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Record the appearance, removal and recreation of USD geometry with `UsdRerunLogger(stage, static_geometry=False)`.
+
 ### Changed
 - Compact mesh subset payloads by omitting unreferenced vertices.
 - Install only the Gymnasium dependencies used by the Rerun wrapper.
@@ -14,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fix `import usd_rerun_logger` raising `TypeError` with gymnasium>=1.3.0, where `RenderFrame` is no longer a `TypeVar`
+- Fix `log_stage()` failing on a mesh without faces or without points. The first is now logged as a point cloud, the second is skipped with a warning.
+
+### Removed
+- Remove the unused `log_mesh` and `log_cube` helpers. `log_visuals` logs both.
 
 ## [0.5.0] - 2026-03-12
 

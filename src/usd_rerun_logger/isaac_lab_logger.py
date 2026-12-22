@@ -116,7 +116,7 @@ class IsaacLabRerunLogger:
            # Step the simulation
            scene.step()
            # Log current state - only changed transforms are re-logged
-           rr.set_time_sequence("step", step)
+           rr.set_time("step", sequence=step)
            logger.log_scene()
 
     See Also
