@@ -17,7 +17,6 @@ from .visual import prim_visuals  # noqa: E402
 
 __all__ = [
     "UsdRerunLogger",
-    "TemporalUsdRerunLogger",
 ]
 
 
@@ -25,7 +24,7 @@ class UsdRerunLogger:
     """Logs USD (Universal Scene Description) stages to Rerun.io for visualization.
 
     This logger traverses a USD stage and logs all transforms and visual geometry
-    (meshes, cubes, spheres, etc.) to a Rerun recording stream. It supports incremental
+    (meshes and cubes) to a Rerun recording stream. It supports incremental
     logging, only re-logging transforms that have changed between calls to :meth:`log_stage`.
 
     The recording stream can either be provided directly via ``recording_stream``, or
@@ -53,6 +52,16 @@ class UsdRerunLogger:
         Application ID for the Rerun recording. Used when creating a new recording
         stream (either via ``save_path`` or when falling back to a new stream).
         Defaults to ``"usd_logger"`` if not provided.
+    static_geometry:
+        If ``True`` (default), geometry is logged as static data: it is visible at
+        all times on every timeline, also after its prim is removed. Set this to
+        ``False`` for scenes that spawn or remove objects: geometry is then logged
+        at the stream's current time when a prim appears, cleared when it
+        disappears, and logged again when it returns after a :meth:`log_stage`
+        call has seen it missing.
+        Set the stream time before every :meth:`log_stage` call, including the
+        first: geometry exists only on the timelines that were set when its prim
+        was first sampled.
 
     Attributes
     ----------
@@ -63,13 +72,17 @@ class UsdRerunLogger:
 
     Notes
     -----
-    - Geometry is static and encoded once per path. To record object lifetimes
-      on a timeline, use :class:`TemporalUsdRerunLogger`.
+    - Geometry is read once, when its prim is first seen (with
+      ``static_geometry=False``: each time the prim appears). Later edits to a
+      present prim's geometry or material are not logged, and a mesh sampled
+      before its points are authored stays missing.
     - Transforms are logged every time :meth:`log_stage` is called, but only if
       they have changed since the last call.
     - Prims with ``purpose`` set to ``guide`` are skipped, along with their children.
     - Instance proxies (referenced/instanced prims) are traversed and logged.
-    - Removing a prim clears its temporal data at the current stream time.
+    - Removing a prim clears its transform at the current stream time. Its
+      geometry is cleared too only with ``static_geometry=False``; static geometry
+      stays visible, but without the prim's own transform.
 
     Examples
     --------
@@ -109,19 +122,32 @@ class UsdRerunLogger:
 
     .. code-block:: python
 
+       from pxr import UsdGeom
+
        rr.init("animated_scene", spawn=True)
-       stage = Usd.Stage.Open("animated.usda")
+       stage = Usd.Stage.Open("my_scene.usda")
        logger = UsdRerunLogger(stage)
+       cube = UsdGeom.XformCommonAPI(stage.GetPrimAtPath("/World/Cube"))
 
        for frame in range(100):
-           # Update USD stage time code
-           stage.SetTimeCode(frame)
+           # Edit the stage, here by moving a prim
+           cube.SetTranslate((0.1 * frame, 0, 0))
            # Log current state - only changed transforms are re-logged
-           rr.set_time_sequence("frame", frame)
+           rr.set_time("frame", sequence=frame)
            logger.log_stage()
-    """
 
-    _static_geometry = True
+    Record objects that are spawned and removed while logging:
+
+    .. code-block:: python
+
+       logger = UsdRerunLogger(stage, static_geometry=False)
+
+       rr.set_time("frame", sequence=0)
+       logger.log_stage()  # /World/Cube appears at frame 0
+       stage.RemovePrim("/World/Cube")
+       rr.set_time("frame", sequence=1)
+       logger.log_stage()  # ...and is gone from frame 1 on
+    """
 
     def __init__(
         self,
@@ -130,6 +156,8 @@ class UsdRerunLogger:
         recording_stream: rr.RecordingStream | None = None,
         save_path: Path | str | None = None,
         application_id: str | None = None,
+        *,
+        static_geometry: bool = True,
     ):
         """Create the USD Rerun logger."""
         self._stage = stage
@@ -138,9 +166,7 @@ class UsdRerunLogger:
             save_path=save_path,
             application_id=application_id,
         )
-        self._visuals = VisualRecorder(
-            self._recording_stream, static=self._static_geometry
-        )
+        self._visuals = VisualRecorder(self._recording_stream, static=static_geometry)
         self._last_usd_transforms: dict[
             str, Gf.Matrix4d
         ] = {}  # Track last logged transforms for change detection
@@ -174,14 +200,16 @@ class UsdRerunLogger:
 
         Traverses all prims in the stage and logs their transforms and visual
         geometry. Transforms are only re-logged if they have changed since the
-        last call. Temporal visuals are re-encoded when a prim returns after
-        an observed absence.
+        last call. Geometry is logged when a prim is first seen and, with
+        ``static_geometry=False``, again when it returns after a call has seen it
+        missing.
 
         Prims with ``purpose`` set to ``guide`` are skipped along with their
         children. Path filters (if configured) are applied to include/exclude
         specific prim paths.
 
-        Removing a prim between calls clears its temporal data at the current time.
+        Removing a prim between calls clears its transform at the current time,
+        and with ``static_geometry=False`` its geometry too.
         """
         # Traverse all prims in the stage
         current_paths = set()
@@ -217,19 +245,8 @@ class UsdRerunLogger:
             self._visuals.record(entity_path, prim_visuals(prim))
 
         self._visuals.clear_removed(current_paths)
-        for path in self._last_usd_transforms.keys() - current_paths:
+        # Clearing a removed prim's path drops its transform and any temporal
+        # geometry logged at that same path.
+        for path in sorted(self._last_usd_transforms.keys() - current_paths):
             self._recording_stream.log(path, rr.Clear.flat())
             del self._last_usd_transforms[path]
-
-
-class TemporalUsdRerunLogger(UsdRerunLogger):
-    """Record when USD meshes and cubes appear, disappear, or return.
-
-    Set increasing times on the recording stream and call :meth:`log_stage`
-    after each stage update. Geometry is written once per observed lifetime.
-    Sampling a prim's absence allows new geometry at the same path to be
-    recorded without changing earlier frames. Edits to continuously present
-    geometry and materials are outside the scope of this logger.
-    """
-
-    _static_geometry = False

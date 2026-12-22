@@ -1,7 +1,5 @@
 from collections.abc import Iterator
 
-from ._visual_recorder import VisualRecorder
-
 from pxr import Usd, UsdGeom
 import rerun as rr
 
@@ -30,8 +28,3 @@ def cube_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
             fill_mode="solid",
         ),
     )
-
-
-def log_cube(recording_stream: rr.RecordingStream, prim: Usd.Prim):
-    """Log cube geometry as static data."""
-    VisualRecorder(recording_stream).record(str(prim.GetPath()), cube_visuals(prim))

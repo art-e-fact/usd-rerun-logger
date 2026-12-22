@@ -5,7 +5,6 @@ from pxr import Usd, UsdGeom
 import rerun as rr
 
 from .shader import extract_color_map
-from ._visual_recorder import VisualRecorder
 
 
 def mesh_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
@@ -15,6 +14,7 @@ def mesh_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
 
     points = mesh.GetPointsAttr().Get()
     if points is None:
+        print(f"Warning: Mesh {entity_path} has no points at the default time.")
         return
     vertices = np.array(points)
 
@@ -247,8 +247,3 @@ def mesh_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
                 albedo_factor=color,
             ),
         )
-
-
-def log_mesh(recording_stream: rr.RecordingStream, prim: Usd.Prim):
-    """Log mesh geometry as static data."""
-    VisualRecorder(recording_stream).record(str(prim.GetPath()), mesh_visuals(prim))

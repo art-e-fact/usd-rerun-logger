@@ -55,6 +55,5 @@ Core classes
    :nosignatures:
 
    ~usd_rerun_logger.UsdRerunLogger
-   ~usd_rerun_logger.TemporalUsdRerunLogger
    ~usd_rerun_logger.IsaacLabRerunLogger
    ~usd_rerun_logger.LogRerun
