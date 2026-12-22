@@ -7,13 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Record the appearance, removal and recreation of USD geometry with `UsdRerunLogger(stage, static_geometry=False)`.
+
 ### Changed
 - Compact mesh subset payloads by omitting unreferenced vertices.
+- Install only the Gymnasium dependencies used by the Rerun wrapper.
+- Drop the moviepy dependency: `LogRerun`'s default episode trigger no longer imports `gymnasium.utils.save_video`. Install moviepy yourself if your code relied on it being pulled in, for example for Gymnasium's `RecordVideo`.
 
 ### Fixed
 - Preserve solid material colors on cubes and resolve unauthored diffuse colors from registered shader definitions.
 - Report out-of-range mesh face vertex indices before encoding geometry.
 - Fix `import usd_rerun_logger` raising `TypeError` with gymnasium>=1.3.0, where `RenderFrame` is no longer a `TypeVar`
+- Fix `log_stage()` failing on a mesh without faces or without points. The first is now logged as a point cloud, the second is skipped with a warning.
+
+### Removed
+- Remove the unused `log_mesh` and `log_cube` helpers. `log_visuals` logs both.
 
 ## [0.5.0] - 2026-03-12
 
@@ -21,7 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implement loading textrure maps from URLs: https://github.com/art-e-fact/usd-rerun-logger/pull/19
 
 ### Changed
-- Install only the Gymnasium dependencies used by the Rerun wrapper.
 - Relax gymnasium dependency to avoid conflict with isaaclab==2.3.2.post1
 
 ## [0.4.0] - 2026-01-15

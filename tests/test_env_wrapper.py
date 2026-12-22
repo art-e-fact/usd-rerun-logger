@@ -162,6 +162,14 @@ def test_episodic_trigger(episodic_trigger, recording):
     )
 
 
+def test_default_episode_trigger_matches_record_video(recording):
+    """Without triggers, LogRerun records the same episodes as RecordVideo's default."""
+    env = LogRerun(DummyIsaacEnv())
+    selected = [episode for episode in range(3001) if env.episode_trigger(episode)]
+    assert selected == [0, 1, 8, 27, 64, 125, 216, 343, 512, 729, 1000, 2000, 3000]
+    env.close()
+
+
 def test_step_trigger(recording):
     """Test LogRerun defining step trigger function."""
     env = DummyIsaacEnv(max_steps=30)

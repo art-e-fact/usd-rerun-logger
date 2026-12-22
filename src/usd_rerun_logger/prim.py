@@ -1,11 +1,13 @@
+from collections.abc import Iterator
+
 from pxr import Usd, UsdGeom
 import rerun as rr
 
 from .shader import extract_color_map
 
 
-def log_cube(recording_stream: rr.RecordingStream, prim: Usd.Prim):
-    """Log a cube prim as a Rerun box."""
+def cube_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
+    """Yield the Rerun box for a cube prim."""
     cube = UsdGeom.Cube(prim)
     entity_path = str(prim.GetPath())
     size_attr = cube.GetSizeAttr()
@@ -17,7 +19,7 @@ def log_cube(recording_stream: rr.RecordingStream, prim: Usd.Prim):
         display_colors = cube.GetDisplayColorAttr().Get()
         color = display_colors[0] if display_colors else None
 
-    recording_stream.log(
+    yield (
         entity_path,
         rr.Boxes3D(
             half_sizes=[half_size, half_size, half_size],
@@ -26,5 +28,4 @@ def log_cube(recording_stream: rr.RecordingStream, prim: Usd.Prim):
             else None,
             fill_mode="solid",
         ),
-        static=True,
     )
