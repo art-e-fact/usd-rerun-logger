@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
 import numpy as np
-from pxr import Usd, UsdGeom
+from pxr import Usd, UsdGeom, Vt
 import rerun as rr
 
 from .shader import extract_color_map
@@ -23,6 +23,14 @@ def mesh_visuals(prim: Usd.Prim) -> Iterator[tuple[str, rr.AsComponents]]:
 
     if face_vertex_indices is None or face_vertex_counts is None:
         yield entity_path, rr.Points3D(positions=vertices)
+        return
+
+    # ValidateTopology only takes int[] arrays; a layer may store another integer type.
+    valid, reason = UsdGeom.Mesh.ValidateTopology(
+        Vt.IntArray(face_vertex_indices), Vt.IntArray(face_vertex_counts), len(vertices)
+    )
+    if not valid:
+        print(f"Warning: Skipping mesh {entity_path}: {reason}")
         return
 
     face_vertex_indices = np.asarray(face_vertex_indices)

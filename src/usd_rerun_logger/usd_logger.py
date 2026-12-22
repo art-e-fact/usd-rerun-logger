@@ -75,7 +75,8 @@ class UsdRerunLogger:
     - Geometry is read once, when its prim is first seen (with
       ``static_geometry=False``: each time the prim appears). Later edits to a
       present prim's geometry or material are not logged, and a mesh sampled
-      before its points are authored stays missing.
+      before its points are authored, or while its topology is invalid, stays
+      missing.
     - Transforms are logged every time :meth:`log_stage` is called, but only if
       they have changed since the last call.
     - Prims with ``purpose`` set to ``guide`` are skipped, along with their children.
